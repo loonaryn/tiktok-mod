@@ -61,6 +61,11 @@ public class Entry implements IXposedHookLoadPackage {
             log("disableJato failed: " + t);
         }
         try {
+            hooks += disableMargytLsplant(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("disableMargytLsplant failed: " + t);
+        }
+        try {
             hooks += JatoNativeStubs.install(lpparam.classLoader);
         } catch (Throwable t) {
             log("JatoNativeStubs failed: " + t);
@@ -147,6 +152,48 @@ public class Entry implements IXposedHookLoadPackage {
     }
 
     /**
+     * MargyT (TikTok 47.9.3 mod) bundles its own LSPlant ART hooker, libmargyhook.so
+     * (cat.narezany.margyt.Lsp native bridge: start/hook/unhook/deoptimize).
+     *
+     * On Evolution X / Android 15 LSPlant hooks Class::SetStatus, ClassLinker::RegisterNative,
+     * FixupStaticTrampolines etc. and deadlocks: the main thread and dozens of workers get
+     * stuck in art::mirror::Class::SetStatus / ClassLinker::RegisterNative, the splash never
+     * finishes, and NPTH later aborts with "SuspendThreadByThreadId timed out:
+     * margyt-patches". Taking those ART locks makes the startup HTTPS threads hang too.
+     *
+     * Lsp.init() is called once from ArtHooks.install(Context). Any non-zero, non-(-1) value
+     * makes install() take its own graceful "art hooks failed: N" path (Diary note, no hooks),
+     * so libmargyhook is never started. The native methods are stubbed as a second line of
+     * defence (and so no UnsatisfiedLinkError is possible).
+     */
+    private static int disableMargytLsplant(ClassLoader cl) {
+        Class<?> lsp = XposedHelpers.findClassIfExists("cat.narezany.margyt.Lsp", cl);
+        if (lsp == null) {
+            return 0;
+        }
+        int n = 0;
+        n += hookConstantClass(lsp, "init", new Class<?>[0], Integer.valueOf(-9),
+                "MargyT Lsp.init (LSPlant blocked)");
+        n += hookConstantClass(lsp, "start", new Class<?>[0], Integer.valueOf(-9),
+                "MargyT Lsp.start (LSPlant blocked)");
+        n += hookConstantClass(lsp, "hook",
+                new Class<?>[]{java.lang.reflect.Member.class, Object.class, java.lang.reflect.Method.class},
+                null, "MargyT Lsp.hook(3) -> null");
+        Class<?> callback = XposedHelpers.findClassIfExists("cat.narezany.margyt.Lsp$Callback", cl);
+        if (callback != null) {
+            n += hookConstantClass(lsp, "hook",
+                    new Class<?>[]{java.lang.reflect.Member.class, callback},
+                    Boolean.FALSE, "MargyT Lsp.hook(2) -> false");
+        }
+        n += hookConstantClass(lsp, "unhook", new Class<?>[]{java.lang.reflect.Member.class},
+                Boolean.FALSE, "MargyT Lsp.unhook -> false");
+        n += hookConstantClass(lsp, "deoptimize", new Class<?>[]{java.lang.reflect.Member.class},
+                Boolean.FALSE, "MargyT Lsp.deoptimize -> false");
+        log("MargyT LSPlant disabled (" + n + " hooks)");
+        return n;
+    }
+
+    /**
      * Compatibility fix for TikTok 48.3.3 on Android 15 custom ROMs.
      *
      * ByteDance JATO (libjato.so) installs a "GC blocker" (GcBlocker / DvmGcBlocker) that
@@ -201,10 +248,8 @@ public class Entry implements IXposedHookLoadPackage {
             XposedBridge.hookMethod(m, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (value != null) {
-                        param.setResult(value);
-                    }
-                    logOnce(label, label + " -> " + (value == null ? "no-op" : String.valueOf(value)));
+                    param.setResult(value);
+                    logOnce(label, label + " -> " + (value == null ? "null" : String.valueOf(value)));
                 }
             });
             return 1;

@@ -170,28 +170,51 @@ docs/ANALYSIS.md              разбор проверок TikTok 48.3.3 и п�
 
 ## Другие моды (MargyT, TikTokYou)
 
-Проверено на **MargyT** (сборка на базе TikTok **47.9.3**, versionCode `2024709030`, тот же пакет
-`com.zhiliaoapp.musically`, переподпись `520f898a`):
+### MargyT (база TikTok 47.9.3) — проверено, работает
 
-- Xposed-модуль инжектится в него по тому же scope: `JATO native stubs installed: 225`,
-  `JATO initialisation blocked`, `JatoXL.init (blocked) -> false`, `JATO GcBlocker hooked`,
-  `installed 11 Monet accent hooks` (сам MargyT темизирует ресурсы через `palette.py`, так что
-  Monet-слой можно выключить: `ENABLE_MONET_THEME = false` в `Entry.java`).
-- Root Guard-хуки в MargyT частично не находят методы (`X.0pDc.LJFF` и т.п. в 47.9.3 имеют другие
-  R8-имена) — это логируется как `hook failed …`/`self-test failed …` и не мешает работе; мод и так
-  без root, а anti-tamper в нём уже снят.
-- KernelSU-модуль `tt_jato_fix` работает без изменений (пакет тот же). **Важно:** после установки
-  MargyT путь `/data/app/~~…/com.zhiliaoapp.musically-…` меняется, и старый bind-mount указывает на
-  удалённый каталог. Новый `service.sh` сам перевешивает mount в течение 45 секунд; вручную:
-  `su -c 'sh /data/adb/modules/tt_jato_fix/post-fs-data.sh'`, затем перезапустить приложение.
-- Результат: `app libjato_mount=1 jato_maps=0`, JATO-инициализации в логах нет, процесс живёт
-  6.5+ минут без `UnsatisfiedLinkError`/OOM/новых tombstone.
+MargyT (versionCode `2024709030`, тот же пакет `com.zhiliaoapp.musically`, переподпись `520f898a`)
+на Evolution X падает/висит по двум причинам, обе закрыты модулем:
 
-Для **TikTokYou** (база 47.9.3): KernelSU-часть и 225 JATO-заглушек по именам классов должны
-подойти (классы `com.bytedance.common.jato.*` не обфусцированы), но `Jato.init(...)`/`X.02kY.LJII`
-в 47.9.3 могут иметь другие сигнатуры — при необходимости перегенерировать заглушки
-(`tools/list_native.py` + `tools/gen_stubs.py`) и собирать модуль с `ENABLE_MONET_THEME = false`,
-чтобы не конфликтовать с собственным акцентом TikTokYou (`Z.zh`).
+1. **JATO OOM** — как у стока 48.3.3: `libjato.so` патчит ART. Лечится KernelSU-модулем
+   `tt_jato_fix` (пакет тот же, путь `/data/app/...` меняется после установки — `service.sh`
+   с фоновым циклом сам перевешивает bind-mount в течение 45 с; вручную:
+   `su -c 'sh /data/adb/modules/tt_jato_fix/post-fs-data.sh'`) + 225 JATO-заглушек.
+   `X.02ka.LIZIZ`/`X.02kY.LJII`/`Jato.init` в 47.9.3 имеют другие R8-имена (`hook failed …` в логе,
+   не мешает), но `JatoXL.init/isInited` и все native-методы `com.bytedance.common.jato.*`
+   совпадают — заглушки встают (`JATO native stubs installed: 225`).
+2. **LSPlant (`libmargyhook.so`) — главная причина «даже не запускается».** MargyT везёт свой
+   ART-хукер на LSPlant: `cat.narezany.margyt.Lsp` (`start/hook/unhook/deoptimize`) + `ArtHooks`.
+   На этом ROM LSPlant вешает хуки на `Class::SetStatus`, `ClassLinker::RegisterNative`,
+   `FixupStaticTrampolines`, `ScopedSuspendAll` и дедлочит инициализацию классов: главный поток
+   и десятки воркеров (включая `margyt-patches`, `npth-worker`, `TeaThread`) застревают в
+   `art::mirror::Class::SetStatus` / `ClassLinker::RegisterNative` (стек из `libmargyhook.so`),
+   сплэш `cat.narezany.margyt.IconDefault` висит, а NPTH через ~11–14 с абортит процесс с
+   `Caused npth-worker failure : SuspendThreadByThreadId timed out: margyt-patches` (tombstone_30/31).
+   **Фикс в Xposed-модуле** (`Entry.disableMargytLsplant`, 6 хуков):
+   `Lsp.init()I` → `-9` (ArtHooks.install видит ненулевой, не `-1` результат и уходит в свой
+   штатный путь «art hooks failed: -9», не запуская libmargyhook), `Lsp.start()` → `-9`,
+   `Lsp.hook(Member,Object,Method)` → `null`, `Lsp.hook(Member,Callback)` → `false`,
+   `unhook`/`deoptimize` → `false`. В логе: `MargyT LSPlant disabled (6 hooks)` и
+   `MargyT Lsp.init (LSPlant blocked) -> -9`.
+   Побочный эффект: встроенные цветовые ART-хуки MargyT (`ArtHooks`) не ставятся; при этом наши
+   11 Monet-хуков продолжают работать.
+
+Проверка на устройстве: после фикса MargyT проходит сплэш и открывает экран входа
+(`SignUpOrLoginActivity` → `SparkActivity`, «Verify identity»), pid живёт, crash-буфер пуст.
+NPTH-репорты от прошлых падений (`/data/data/com.zhiliaoapp.musically/files/npth/crash/*`)
+можно удалить — они больше не нужны (но и не мешают после отключения LSPlant).
+
+Root Guard-хуки в MargyT частично не находят методы (`self-test failed: X.0pDc#LJFF`) — это
+логируется и не мешает: мод и так без root, anti-tamper в нём снят.
+
+### TikTokYou (база 47.9.3)
+
+KernelSU-часть, 225 JATO-заглушек и `MargyT Lsp*`-хук (классы `cat.narezany.margyt.Lsp` в
+TikTokYou нет — хуки просто не установятся) должны подойти. Если TikTokYou тоже использует
+LSPlant/свой ART-хукер — найти его нативный мост по аналогии (`tools/list_native.py` по dex,
+поиск `Lsp`/`lib*objection*/libmargyhook` в `lib/arm64-v8a`) и заглушить его `init`/`start` в
+`Entry.java`. Monet-слой лучше выключить (`ENABLE_MONET_THEME = false`), чтобы не конфликтовать
+с собственным акцентом TikTokYou (`Z.zh`).
 
 ## Ограничения и предупреждения
 

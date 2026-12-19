@@ -158,7 +158,52 @@ gcblocker: heap size is too high. cur:-44909456, max:536870912, limit:104857600
 `ContextCompat.getColor`, `ResourcesCompat.getColor` (результат). Акцент кешируется из ресурсов
 `android:color/system_accent*` первого доступного `Context`.
 
-## 7. Что осталось за рамками
+## 7. MargyT (TikTok 47.9.3) — LSPlant `libmargyhook.so`
+
+MargyT (`com.zhiliaoapp.musically` 47.9.3, versionCode 2024709030, переподпись `520f898a`)
+после блокировки `libjato.so` всё равно не запускался: сплэш `cat.narezany.margyt.IconDefault`
+висит, через 11–14 с процесс абортится:
+
+```
+Fatal signal 6 (SIGABRT) code -6 (SI_TKILL) in tid (margyt-patches / tp-io-21)
+Abort message: 'Caused npth-worker failure : SuspendThreadByThreadId timed out:
+  margyt-patches: state&flags: 0xb, ... appr. total wait time: 4.008s'
+```
+
+`debuggerd -b <pid>` (пока процесс висел на сплэше) показал картину:
+
+- главный поток и `tp-io-4` — `art::ClassLinker::RegisterNative+4` ← `libmargyhook.so+0x3d370`
+  ← `artFindNativeMethodRunnable` (JNI-резолв native-метода);
+- 19 потоков (`margyt-patches`, `npth-worker`, `TeaThread`, …) — `art::mirror::Class::SetStatus+4`
+  ← `ClassLinker::InitializeClass` ← `EnsureInitialized` (в т.ч. из `NetworkSecurityTrustManager`
+  при TLS handshake OkHttp);
+- в `libmargyhook.so` (517 КБ) — LSPlant: `Lsp_start/Lsp_hook/Lsp_unhook/Lsp_deoptimize`,
+  строки `LSPlant Hook`, `shadowhook_hook_func_addr_2`, символы хуков
+  `art::mirror::Class::SetStatus`, `art::ClassLinker::RegisterNative`,
+  `ClassLinker::FixupStaticTrampolines`, `ScopedSuspendAll`, `art::Dbg::SuspendVM`.
+
+Java-обвязка: `cat.narezany.margyt.Lsp` (native `start()I`, `hook(Member,Object,Method)Method`,
+`hook(Member,Callback)Z`, `unhook(Member)Z`, `deoptimize(Member)Z`) и `ArtHooks.install(Context)`:
+`r = Lsp.init(); if (Lsp.later(r)) { retry later } ; installed = true; if (r == 0) { …ставить хуки… }
+else { state = "failed: " + r; Diary.note("art hooks failed: " + r); return; }`.
+`Lsp.init()` грузит `margyhook` (`System.loadLibrary`) и вызывает native `start()`.
+
+LSPlant на ART Evolution X вешает ART в `Class::SetStatus`/`RegisterNative`; `npth-worker`
+(аплоадер crash-логов ByteDance NPTH) и `margyt-patches` (MargyT `cat.narezany.margyt.Patches.run`
+→ `GET https://margy.narez.xyz/api/patches?mod=2.5.2` через OkHttp HTTPS) одновременно лезут в
+инициализацию класса сетевой безопасности, ART пытается приостановить владельца
+(`Monitor::InflateThinLocked → ThreadList::SuspendThreadByThreadId`), не может за 4 с и абортит
+(`Thread::AbortInThis`). Пока в `files/npth/crash/*` лежат репорты прошлых крашей, `npth-worker`
+при каждом старте снова грузит их по HTTPS — отсюда цикл падений.
+
+Фикс в Xposed-модуле (`Entry.disableMargytLsplant`, 6 хуков):
+`Lsp.init()I → -9` (не 0 и не -1 → `ArtHooks.install` уходит в штатный «art hooks failed: -9», не
+вызывая `Lsp.start`), `Lsp.start()I → -9`, `Lsp.hook(Member,Object,Method) → null`,
+`Lsp.hook(Member,Callback) → false`, `Lsp.unhook/deoptimize → false`. `libmargyhook.so`
+остаётся на диске (никаких `UnsatisfiedLinkError`), но LSPlant не стартует. После фикса MargyT
+проходит сплэш и открывает экран входа (`SignUpOrLoginActivity` → `SparkActivity`, «Verify identity»).
+
+## 8. Что осталось за рамками
 
 - `libmetasec_ov.so` (`env_root`/`env_hook`) — только нативный обход (DenyList/Umount/Zygisk Assistant).
 - Pipo Probe запускается по серверным входам (KYC/платежи и т.п.); self-test модуля проверяет
