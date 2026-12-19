@@ -38,11 +38,18 @@ Zygisk Assistant + Play Integrity Fix + Tricky Store + Vector/LSPosed)**.
      (11 хуков без лишних аллокаций). **По умолчанию выключен** (`ENABLE_MONET_THEME = false` в
      `Entry.java`), чтобы не перекрашивать собственные акценты MargyT/тему; включить — поставить `true`
      и пересобрать модуль.
-2. **KernelSU-модуль `tt_jato_fix`** (`ksu_jato_fix/`) — bind-mount пустого файла поверх
-   `libjato.so` в каталоге TikTok, чтобы библиотека вообще не загружалась. **Обязательная часть
-   фикса краша** (в паре с Xposed-модулем). `service.sh` после установки раз в 45 секунд
-   докидывает bind-mount на актуальный `/data/app/*/com.zhiliaoapp.musically*/lib/*/libjato.so`,
-   поэтому фикс переживает переустановку/обновление приложения без ребута.
+2. **KernelSU-модуль `tt_jato_fix`** (`ksu_jato_fix/`) — политика по версии TikTok (versionCode
+   из `/data/system/packages.list`, поле 8):
+   - **48.x** (официальный 48.3.3, TikTok Next 48.2.1): bind-mount пустого файла
+     `/data/local/tmp/tt_jato_empty` поверх `/data/app/*/com.zhiliaoapp.musically*/lib/*/libjato.so`,
+     `libjato.so` не загружается;
+   - **47.9.3** (MargyT, TikTok Mod Cloud): bind **не ставится** (если висел — снимается). Блокировка
+     библиотеки там приводит к гонке: ранний вызов `DeviceInfoUtils.nGetArtApexVersion()` может
+     случиться до инжекта Xposed-модуля и упасть с `UnsatisfiedLinkError`. JATO глушится Java-хуками
+     (`JatoJavaStubs` + `hookJatoDirectTasks`).
+   `service.sh` раз в 45 секунд перепроверяет версию и докидывает/снимает mount — переживает
+   переустановку/обновление без ребута. После смены версии приложения принудительно:
+   `su -c 'sh /data/adb/modules/tt_jato_fix/service.sh'` (или перезагрузка).
 
 Оригинальный APK TikTok не патчится и не переподписывается (переподпись меняет `sig_hash`,
 ломает Google-вход и палится серверу). Всё работает через runtime-хуки LSPosed/Vector.
@@ -212,6 +219,31 @@ NPTH-репорты от прошлых падений (`/data/data/com.zhiliaoa
 
 Root Guard-хуки в MargyT частично не находят методы (`self-test failed: X.0pDc#LJFF`) — это
 логируется и не мешает: мод и так без root, anti-tamper в нём снят.
+
+### TikTok Mod Cloud (база 47.9.3) — проверено, работает
+
+TikTok Mod Cloud (Дмитрий Нечипоренко, 1.0.6 Beta на базе TikTok 47.9.3; `com.zhiliaoapp.musically`
+versionCode `2024709030`, переподпись `4e37be80`, 53 dex).
+
+- Первый запуск с прежней политикой (`libjato.so` заблокирован bind-mount'ом) упал через ~0.7 с:
+  `FATAL EXCEPTION: tp-io-1 java.lang.UnsatisfiedLinkError: ... DeviceInfoUtils.nGetArtApexVersion()`
+  ← `DeviceInfoUtils.LIZ` ← `X.02n2.LIZ` ← `X.07Yp.run`. Причина — **гонка**: в verbose-логе Vector
+  для этого pid нет даже «Loading Vector/Xposed», т.е. Xposed-модуль не успел заинжектиться и
+  поставить заглушки до раннего вызова JATO в рабочем потоке, а `libjato.so` уже был заблокирован.
+- Исправление:
+  1. `JatoJavaStubs` перегенерированы с учётом dex Mod Cloud (`gen_jato_wrappers.py` по
+     распакованному APK: 110 обёрток; на устройстве `JATO java wrapper stubs installed: 109`).
+  2. Добавлен `hookJatoDirectTasks`: no-op для `JatoBootFinishTask.run`, `JatoInitTask.run`,
+     `ArtSystemOptTask.run` (в них JATO-native вызывается напрямую, минуя обёртки) + обфусцированные
+     прямые вызыватели `X.04DQ.run`, `X.04Dd.LIZ`, `X.0VGW.run` (`JATO direct task hooks: 5`, в логе
+     живой вызов `JatoInitTask.run → null`).
+  3. `tt_jato_fix` теперь блокирует `libjato.so` только для versionCode `20248*`; для 47.9.3-баз
+     bind снят (`mounts` остались только на старых `deleted`-путях от прошлых установок, они
+     безвредны). `libjato.so` загружается, ранний вызов `DeviceInfoUtils` проходит штатно, а
+     JATO-оптимизации не запускаются из-за Java-хуков.
+- Результат: Mod Cloud проходит сплэш `SplashActivity` → `SignUpOrLoginActivity` (далее `X.2w7R`),
+  pid 10168 жив 2+ минуты, `Fatal signal`/`UnsatisfiedLinkError`/`SuspendThread` нет.
+  Логи: `modcloud1.txt` (до), `modcloud2.txt` (после); скриншот `modcloud_screen1.png`.
 
 ### TikTok Next (база 48.2.1) — проверено, работает
 

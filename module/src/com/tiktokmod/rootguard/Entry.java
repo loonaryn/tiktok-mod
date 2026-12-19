@@ -76,6 +76,11 @@ public class Entry implements IXposedHookLoadPackage {
             log("JatoJavaStubs failed: " + t);
         }
         try {
+            hooks += hookJatoDirectTasks(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("hookJatoDirectTasks failed: " + t);
+        }
+        try {
             hooks += hookJatoCompat(lpparam.classLoader);
         } catch (Throwable t) {
             log("hookJatoCompat failed: " + t);
@@ -153,6 +158,45 @@ public class Entry implements IXposedHookLoadPackage {
                     "Jato.isInited -> false");
         }
         log("JATO initialisation blocked (" + n + " hooks)");
+        return n;
+    }
+
+    /**
+     * JATO native code is also invoked directly (not through JATO Java wrappers) from a few
+     * task/boost classes outside the com.bytedance.common.jato package. With libjato.so left
+     * loadable (so early DeviceInfoUtils calls cannot race the module's hook installation and
+     * throw UnsatisfiedLinkError), those direct callers must be no-op'ed on the Java side.
+     * Hooking run() of the three JATO Lego tasks is safe: they only start JATO optimisations.
+     */
+    private static int hookJatoDirectTasks(ClassLoader cl) {
+        int n = 0;
+        String[] tasks = {
+                "com.ss.android.ugc.aweme.legoImp.task.JatoBootFinishTask",
+                "com.ss.android.ugc.aweme.legoImp.task.JatoInitTask",
+                "com.ss.android.ugc.aweme.legoImp.task.ArtSystemOptTask",
+        };
+        for (String t : tasks) {
+            Class<?> c = XposedHelpers.findClassIfExists(t, cl);
+            if (c != null) {
+                n += hookConstantClass(c, "run", new Class<?>[]{Context.class}, null,
+                        t + ".run (JATO task blocked)");
+            }
+        }
+        // obfuscated direct native callers seen in 47.9.3 (TikTok Mod Cloud) / 48.2.1
+        Class<?> a = XposedHelpers.findClassIfExists("X.04DQ", cl);
+        if (a != null) {
+            n += hookConstantClass(a, "run", new Class<?>[0], null, "X.04DQ.run (JitOptions opt blocked)");
+        }
+        Class<?> b = XposedHelpers.findClassIfExists("X.04Dd", cl);
+        if (b != null) {
+            n += hookConstantClass(b, "LIZ", new Class<?>[]{int.class, Context.class}, null,
+                    "X.04Dd.LIZ (SchedulerNativeHolder init blocked)");
+        }
+        Class<?> c2 = XposedHelpers.findClassIfExists("X.0VGW", cl);
+        if (c2 != null) {
+            n += hookConstantClass(c2, "run", new Class<?>[0], null, "X.0VGW.run (MadviseFreeOpt blocked)");
+        }
+        log("JATO direct task hooks: " + n);
         return n;
     }
 

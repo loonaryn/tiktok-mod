@@ -231,7 +231,40 @@ TikTok Next (versionCode 2024802022, переподпись `e6a0f8d3`) — та
 5. Итог: Next запускается — проходит `SplashActivityIconClassic` и показывает онбординг
    «When's your birthday?»; `UnsatisfiedLinkError`/`Fatal signal` нет, pid жив.
 
-## 9. Что осталось за рамками
+## 9. TikTok Mod Cloud 47.9.3 — гонка инжекта и политика tt_jato_fix
+
+TikTok Mod Cloud (1.0.6 Beta, база 47.9.3; versionCode `2024709030`, переподпись `4e37be80`, 53 dex;
+сигнатура `4e37be80`, путь `/data/app/~~YQPM_oYWH_VCkbpJpQTIAA==/com.zhiliaoapp.musically-7dzN9_jr4YwzRSelmEU6gA==`).
+
+1. С прежней политикой (`libjato.so` перекрыт пустышкой для всех версий) процесс 6100 упал через
+   0.68 с после старта: `FATAL EXCEPTION: tp-io-1 UnsatisfiedLinkError: DeviceInfoUtils.nGetArtApexVersion()
+   ← DeviceInfoUtils.LIZ ← X.02n2.LIZ ← X.07Yp.run`. В `verbose_*.log` Vector для pid 6100 есть только
+   `VectorZygiskBridge GET_BINDER` и сам FATAL — **ни «Loading Vector/Xposed», ни строк TikTokRootGuard**:
+   Xposed-модуль не успел заинжектиться, а `libjato.so` уже был заблокирован → ранний вызов JATO-native
+   из рабочего потока `tp-io-1` бросил ULE.
+2. DEX Mod Cloud разобран (`modcloud-base.apk`, `modcloud_apk/`, 53 dex):
+   - JATO native-методы те же 225; Java-обёртки: `gen_jato_wrappers.py modcloud_apk` → 110 методов
+     (все 109 из списка 47.9.3 + 48.3.3, кроме одного, установились на устройстве:
+     `JATO java wrapper stubs installed: 109`);
+   - прямые вызыватели JATO-native вне пакета `com.bytedance.common.jato` (5 шт.,
+     `find_outside_native_callers.py`): `JatoBootFinishTask.run → SweepInterpreterCacheOpt.enable`,
+     `ProfileEditFragment.initView → HeapGcParamsOpt.nativeAdjustHeapGcParameters`,
+     `LX/04DQ.run → JitOptions.compilerOptionsSupport14`, `LX/04Dd.LIZ → SchedulerNativeHolder.nativeInit`,
+     `LX/1424.create → LogCut.initLogCutInternal`.
+3. Решение:
+   - `hookJatoDirectTasks` в `Entry.java`: no-op для `JatoBootFinishTask.run`, `JatoInitTask.run`,
+     `ArtSystemOptTask.run` (+ `X.04DQ.run`, `X.04Dd.LIZ`, `X.0VGW.run` если найдутся) — 5 хуков;
+   - `tt_jato_fix` (`post-fs-data.sh`/`service.sh`): функция `jato_allowed()` читает versionCode из
+     `/data/system/packages.list` (8-е поле) и ставит bind **только для `20248*`** (48.3.3 / Next
+     48.2.1). Для 47.9.3 (`2024709030`: MargyT, Mod Cloud) bind не ставится и снимается, если висел.
+     Старые mount'ы на `…==deleted==/lib/arm64/libjato.so` от прошлых установок остаются в
+     `/proc/mounts`, но относятся к удалённым каталогам и ни на что не влияют.
+4. Проверка Mod Cloud: `JATO java wrapper stubs installed: 109`, `JATO direct task hooks: 5`,
+   `JatoInitTask.run → null`, `JatoXL.isInited → false`; процесс 10168 жив, проходит
+   `SplashActivity → SignUpOrLoginActivity → X.2w7R`, crash-буфер пуст. В текущем каталоге
+   Mod Cloud `libjato.so` не перекрыт (`grep libjato /proc/mounts` показывает только deleted-пути).
+
+## 10. Что осталось за рамками
 
 - `libmetasec_ov.so` (`env_root`/`env_hook`) — только нативный обход (DenyList/Umount/Zygisk Assistant).
 - Pipo Probe запускается по серверным входам (KYC/платежи и т.п.); self-test модуля проверяет
