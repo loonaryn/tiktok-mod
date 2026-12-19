@@ -71,6 +71,11 @@ public class Entry implements IXposedHookLoadPackage {
             log("JatoNativeStubs failed: " + t);
         }
         try {
+            hooks += JatoJavaStubs.install(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("JatoJavaStubs failed: " + t);
+        }
+        try {
             hooks += hookJatoCompat(lpparam.classLoader);
         } catch (Throwable t) {
             log("hookJatoCompat failed: " + t);

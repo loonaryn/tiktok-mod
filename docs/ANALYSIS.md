@@ -203,7 +203,35 @@ LSPlant на ART Evolution X вешает ART в `Class::SetStatus`/`RegisterNat
 остаётся на диске (никаких `UnsatisfiedLinkError`), но LSPlant не стартует. После фикса MargyT
 проходит сплэш и открывает экран входа (`SignUpOrLoginActivity` → `SparkActivity`, «Verify identity»).
 
-## 8. Что осталось за рамками
+## 8. TikTok Next 48.2.1 — native-методы JATO и Java-обёртки
+
+TikTok Next (versionCode 2024802022, переподпись `e6a0f8d3`) — та же схема, что у стока/MargyT:
+`libjato.so` + 225 native-методов `com.bytedance.common.jato.*`, плюс класс
+`cat.narezany.margyt.Lsp` (LSPlant-обвязка MargyT-патчей; `libmargyhook.so` в libs нет).
+
+1. `tt_jato_fix` после `post-fs-data.sh` блокирует `libjato.so` по новому пути
+   `/data/app/~~37PBojgGTQJ4f7ZBNzVAkQ==/com.zhiliaoapp.musically-ADsjc7FCWecoLyEUK1oAjg==/lib/arm64/libjato.so`.
+2. Xposed-модуль: root-хуки 48.3.3 в 48.2.1 не находят методов (`installed 0 hooks`), JATO-инициализация
+   блокируется частично (4 хука: `JatoXL.init/initInternal/isInited`, `Jato.isInited`; `X.02ka.LIZIZ`,
+   `X.02kY.LJII`, `Jato.init` в 48.2.1 отсутствуют под этими именами), LSPlant-хуки (6) встают,
+   `JATO native stubs installed: 225`.
+3. Краш Next: `FATAL EXCEPTION: tp-io-1 java.lang.UnsatisfiedLinkError: No implementation found for int
+   com.bytedance.common.jato.util.DeviceInfoUtils.nGetArtApexVersion()`, стек:
+   `DeviceInfoUtils.nGetArtApexVersion(Native Method) ← DeviceInfoUtils.LIZ ← X.02xV.LIZ ← X.0Dtc.run ←
+   ThreadPoolExecutor.runWorker`. Т.е. 225 хуков на native-методы вызов не перехватили (в Vector
+   legacy-хук на native-метод, видимо, не меняет резолв `artFindNativeMethodRunnable`), а путь
+   `X.0Dtc.run → X.02xV.LIZ` не проверяет `JatoXL.isInited()`.
+4. Решение — `JatoJavaStubs.java`: заглушки на **Java-обёртки** JATO, которые вызывают native-методы.
+   Список: `tools/gen_jato_wrappers.py` сканирует dex `apk/` (48.3.3) и `margyt_apk/` (47.9.3), находит
+   113 + 109 методов (объединение 120) — `DeviceInfoUtils.LIZ/LJFF`, `HeapGcParamsOpt.LIZ`,
+   `SoftReferenceLruOpt.LIZ/LIZIZ`, `JitBlock.*`, `TlabOpt.LIZ`, `DexTricksNativeHolder.*` и т.д.;
+   `tools/gen_jato_java_stubs.py` генерирует `install(ClassLoader)` с возвратом `false`/`0`/`""`/`null`
+   по типу возврата. В Next установилось 105 из 120 (остальные — методы, существующие только в одной из
+   версий), лог: `JATO java wrapper stubs installed: 105`.
+5. Итог: Next запускается — проходит `SplashActivityIconClassic` и показывает онбординг
+   «When's your birthday?»; `UnsatisfiedLinkError`/`Fatal signal` нет, pid жив.
+
+## 9. Что осталось за рамками
 
 - `libmetasec_ov.so` (`env_root`/`env_hook`) — только нативный обход (DenyList/Umount/Zygisk Assistant).
 - Pipo Probe запускается по серверным входам (KYC/платежи и т.п.); self-test модуля проверяет

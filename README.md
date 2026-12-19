@@ -27,9 +27,12 @@ Zygisk Assistant + Play Integrity Fix + Tricky Store + Vector/LSPosed)**.
      `X.03Xv.LJI`), чтобы TikTok не видел root / Xposed / Frida / разблокированный загрузчик / ADB /
      режим разработчика / эмулятор / клоны приложений / LineageOS-подобный ROM / RW-раздел system.
    - **JATO crash fix** — блокирует инициализацию JATO (`X.02ka.LIZIZ`, `JatoXL.init`, `Jato.init`),
-     глушит `GcBlocker`/`DvmGcBlocker` и подменяет **все 225 native-методов** `com.bytedance.common.jato.*`
-     безопасными заглушками (`false`/`0`/`null`), чтобы при заблокированном `libjato.so` не было
-     `UnsatisfiedLinkError`.
+     глушит `GcBlocker`/`DvmGcBlocker`, подменяет **все 225 native-методов** `com.bytedance.common.jato.*`
+     заглушками (`JatoNativeStubs`) и дополнительно глушит **120 Java-обёрток** JATO, которые вызывают
+     native-код (`JatoJavaStubs`, сгенерированы из 47.9.3 + 48.3.3; на 48.2.1 ставятся 105). Вторая
+     часть нужна потому, что на TikTok Next 48.2.1 хуки на сами native-методы не перехватили вызов
+     `DeviceInfoUtils.nGetArtApexVersion()` из `X.02xV.LIZ`, и приложение падало с
+     `UnsatisfiedLinkError`; обёртки закрывают все такие пути (и `libjato.so` при этом не нужен).
    - **Monet accent** — «как в TikTok You»: брендовые красно-розовые цвета TikTok заменяются на системный
      акцент Material You (`android:color/system_accent1_500`, …) через хуки на цветовые API Android
      (11 хуков без лишних аллокаций). **По умолчанию выключен** (`ENABLE_MONET_THEME = false` в
@@ -209,6 +212,28 @@ NPTH-репорты от прошлых падений (`/data/data/com.zhiliaoa
 
 Root Guard-хуки в MargyT частично не находят методы (`self-test failed: X.0pDc#LJFF`) — это
 логируется и не мешает: мод и так без root, anti-tamper в нём снят.
+
+### TikTok Next (база 48.2.1) — проверено, работает
+
+TikTok Next (`com.zhiliaoapp.musically` 48.2.1, versionCode `2024802022`, переподпись `e6a0f8d3`):
+
+- `tt_jato_fix` подхватывает новый каталог `/data/app/...` тем же glob'ом (`post-fs-data.sh` /
+  цикл `service.sh`) — `libjato.so` заблокирован;
+- Xposed-модуль инжектится по тому же scope. Root Guard-хуки в 48.2.1 не находят методов
+  (`installed 0 hooks` — другие R8-имена), это не мешает; `JATO initialisation blocked (4 hooks)`,
+  `MargyT LSPlant disabled (6 hooks)` (класс `cat.narezany.margyt.Lsp` в Next тоже есть, хотя
+  `libmargyhook.so` в libs нет), `JATO native stubs installed: 225`,
+  `JATO java wrapper stubs installed: 105`.
+- Без `JatoJavaStubs` Next падал сразу после старта:
+  `FATAL EXCEPTION: tp-io-1 java.lang.UnsatisfiedLinkError: No implementation found for int
+  com.bytedance.common.jato.util.DeviceInfoUtils.nGetArtApexVersion()` ← `DeviceInfoUtils.LIZ` ←
+  `X.02xV.LIZ` ← `X.0Dtc.run`. Хуки на native-методы (225 шт.) этот вызов не перехватили
+  (native-методы JATO в Vector, по-видимому, не хукаются), а обёртка `DeviceInfoUtils.LIZ` —
+  обычный Java-метод. Поэтому в модуль добавлен `JatoJavaStubs` — заглушки на все Java-обёртки
+  JATO, вызывающие native (`tools/gen_jato_wrappers.py` + `tools/gen_jato_java_stubs.py`,
+  объединённый список из 47.9.3 и 48.3.3, 120 методов).
+- Результат: Next проходит сплэш `SplashActivityIconClassic` и показывает онбординг
+  («When's your birthday?»), pid жив, `UnsatisfiedLinkError`/`Fatal signal` нет.
 
 ### TikTokYou (база 47.9.3)
 
