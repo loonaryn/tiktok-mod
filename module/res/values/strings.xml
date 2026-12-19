@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TikTok Root Guard + Monet</string>
+    <string name="xposed_description">TikTok 48.3.3 mod for rooted devices. (1) Hides root, hook frameworks, unlocked bootloader, ADB and developer-mode signals from the Pipo Probe collector (X.0pDc / X.06aH / X.03Xv). (2) Material You accent recolouring: TikTok brand reds/pinks are replaced with the system Monet accent colour.</string>
+</resources>

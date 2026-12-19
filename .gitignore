@@ -1,0 +1,19 @@
+# build artifacts and signing keys
+module/build/
+module/keystore.jks
+module/TikTokRootGuard.apk
+*.idsig
+
+# local SDK / JDK / unpacked APKs / proprietary blobs / logs
+android-sdk/
+jdk/
+apk/
+*.apk
+!dist/*.apk
+crashlog*.txt
+tombstone*
+*.hprof
+__pycache__/
+*.pyc
+.idea/
+.vscode/

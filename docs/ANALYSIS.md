@@ -1,0 +1,168 @@
+# Разбор TikTok 48.3.3 (arm64-v8a): проверки окружения и причина OOM-краша
+
+Цель разбора: официальный APK **TikTok 48.3.3** (`com.zhiliaoapp.musically`, versionCode `2024803030`,
+SHA-256 подписи `9041803e…2ab5ba`, `CN=musical.ly`), 57 dex, 293 arm64 `.so`.
+Инструменты: `dexdump` (build-tools 35) + Python-парсер DEX (`tools/scan_dex.py`), `jadx` для
+точечных классов, `aapt2`, `apksigner`, логи `logcat`/tombstone с устройства
+(Pixel 6a, Evolution X 10.7 / Android 15, KernelSU + Zygisk Next + Zygisk Assistant + PIF +
+Tricky Store + Vector/LSPosed).
+
+> Номера методов/классов обфусцированы R8 и действительны только для этой сборки.
+
+## 1. Pipo Probe — `X.0Eeo.LIZ` (classes8.dex)
+
+Статический резолвер полей: по строковому имени поля вызывает проверку из каталога `X.0pDc`
+(classes25.dex), `X.06aH` (classes4.dex) и т.п. и заворачивает результат в `JSONObject`/`JSONArray`.
+
+| Метод `X.0pDc` | Поле probe / JSON-ключ | Что проверяет |
+|---|---|---|
+| `LJ(Context)` | `root_packages` | установленные пакеты рут-менеджеров (`topjohnwu.magisk`, `kernelsu`, `apatch`, `supersu`, `kingroot`, `rootcheck`…) |
+| `LJFF()` | `root_paths` | файлы `su`/`magisk`/`busybox` по ~40 путям (`/system/bin/su`, `/system/xbin/su`, `/sbin/su`, `/su/bin/su`, `/data/adb/magisk`, `/data/adb/riru`, `/data/adb/lspd`, `/data/local/tmp/frida-server`…) |
+| `LJI()` | `su_command` | `su -c id`, проверка `uid=0` → `{"state":"detected/not_detected/unknown","uidZero":"true/false"}` |
+| `LJIILIIL()` | `which_su` | `sh -c "which su"` → `{"state":…,"path":…}` |
+| `LIZJ(Context)` | `hook_framework` | классы/файлы Xposed, LSPosed, EdXposed, Frida, Substrate, Cydia, `lspd`, `riru`, `/system/framework/XposedBridge.jar`, `libxposed_art.so`, `libsubstrate.so`, `frida-server`, скан `/proc/self/maps` и т.д. → `{"summary":{"hit","unknown","hook"},"items":[...]}` |
+| `LJIJJLI(Context)` | `is_hook` | `summary.hook` из `LIZJ` |
+| `LJIIIZ()` | `system_rw` | парсинг `/proc/mounts`: смонтирован ли `/system` на запись (summary `systemRw`, `systemDir`, `items`) |
+| `LJIILLIIL()` | `is_bootloader` | `ro.boot.flash.locked == "0"` или `ro.boot.verifiedbootstate` содержит `orange` |
+| `LJIJ(Context)` | `is_debugger` | `Settings.Global.adb_enabled > 0` или `FLAG_DEBUGGABLE` |
+| `LJIJI(Context)` | `is_developer_mode` | `development_settings_enabled != 0` |
+| `LJIJJ()` | `is_emulator` | `Build.FINGERPRINT/MODEL/MANUFACTURER/BRAND/DEVICE/PRODUCT` (`generic`, `google_sdk`, `Emulator`, `Android SDK built for x86`, `Genymotion`) |
+| `LJJI(Context)` | `is_multi_app` | клоны/мультиапп: `com.tencent.multiopen`, `lbe.parallel`, `island`, `dual`, `parallel`, `clone`… |
+| `LJIIJ()` / `LJJIII()` | `third_party_rom_jar` / `is_third_party_roms` | `org.lineageos.platform.jar`, `org.cyanogenmod.*`, `org.mokee.*` (LineageOS на Pixel 6a детектился бы) |
+| `LIZLLL()` / `LJJII()` | `qemu_paths` / `is_qemu` | `/dev/qemu_pipe`, `/dev/qemu_trace`, `ro.kernel.qemu=1` |
+| `LIZIZ()` / `LJIIZILJ()` | `cloud_phone_path` / `is_cloud_phone` | облачные телефоны (Redfinger, `haima`, `longene`, docker/anbox артефакты) |
+| `LJJIIJZLJL(Context)` | `is_usb_linking` | sticky broadcast `android.hardware.usb.action.USB_STATE`, `connected` |
+| `LJJIIZ()` / `LJJIIZI()` | `is_proxy` / `is_vpn` | системный HTTP-прокси; интерфейсы `tun0`/`tun1`/`ppp` |
+| `LJJIIJ(Context)` | — | USB-устройства с video-интерфейсом (USB-камера) |
+| `LJIILL(Context)`, `LJIL(Context)`, `LJJ(Context)` | — | accessibility services, активный звонок, микрофон |
+
+Схемы «чистых» ответов взяты из собственных пустых веток этих методов:
+
+```
+LJFF()            -> {"summary":{"hit":0,"unknown":0,"rootPath":false},"items":[]}
+LJ(Context)       -> {"summary":{"hit":0,"unknown":0,"rootPackage":false},"items":[]}
+LJI()             -> {"state":"not_detected","uidZero":"false"}
+LJIILIIL()        -> {"state":"not_detected","path":""}
+LIZJ(Context)     -> {"summary":{"hit":0,"unknown":0,"hook":false},"items":[]}
+LJIIIZ()          -> {"summary":{"hit":0,"unknown":0,"systemRw":false},"systemDir":{...},"items":[]}
+LIZLLL()          -> {"summary":{"hit":0,"unknown":0,"qemu":false},"roKernelQemu":"","items":[]}
+LIZIZ()           -> {"summary":{"hit":0,"unknown":0,"cloudPhone":false},"items":[]}
+LJIIJ()           -> {"summary":{"hit":0,"unknown":0,"nonAosp":false},"items":[]}
+```
+
+## 2. `X.06aH.LJJI()Z` (classes4.dex)
+
+Возвращает `true`, если `Build.TAGS` содержит `test-keys`, существует `/system/app/Superuser.apk`,
+или `which su` / `busybox which su` / `/system/xbin/which su` что-то находит. Используется probe
+как поле `is_root`.
+
+## 3. `X.03Xv.LJI()Z` (classes2.dex)
+
+Проверка путей `su` для crash-SDK: `/data/local/su`, `/data/local/bin/su`, `/data/local/xbin/su`,
+`/system/xbin/su`, `/system/bin/su`, `/system/bin/.ext/su`, `/system/bin/failsafe/su`,
+`/system/sd/xbin/su`, `/system/usr/we-need-root/su`, `/sbin/su`, `/su/bin/su`.
+
+## 4. Native: `libmetasec_ov.so`
+
+Строки `env_root`, `env_hook` в таблице полей `device_status … env_root … env_hook … booleanValue …
+wifi_status … micphone_status`. Java-методов с такими именами в DEX нет — проверка и передача флага
+целиком нативная. Java-хуки её не меняют; нужны KernelSU DenyList/Umount + Zygisk Assistant
+(или нативный хук).
+
+## 5. Причина OOM-краша: `libjato.so` (ByteDance JATO)
+
+Краш воспроизводился **с полностью отключённым Xposed-модулем** (`vector-cli modules disable`,
+в verbose-логе Vector для процесса нет ни одного загруженного модуля), т.е. это не следствие
+root-хуков и не обычная утечка памяти.
+
+Симптомы в `logcat`/tombstone:
+
+```
+Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid (mdl.log / subtitle-V2 / VDecod2-V1 / Looper-V0)
+Abort message: 'No pending exception expected: java.lang.OutOfMemoryError: OutOfMemoryError thrown
+  while trying to throw an exception; no stack trace available'
+#09 art::gc::Heap::AllocObjectWithAllocator<... NewStringUTFVisitor ...>  (часто из libttmplayer.so)
+#10 art::JNI<false>::NewStringUTF
+...
+Background concurrent mark compact GC freed 82MB AllocSpace bytes, 268(67MB) LOS objects,
+  0% free, 17179869183GB/17179869183GB
+Throwing OutOfMemoryError "Failed to allocate a 32 byte allocation with 0 free bytes and 0B until OOM,
+  target footprint 2762288, growth limit 536870912" (VmSize 50133144 kB)
+gcblocker: heap size is too high. cur:-44909456, max:536870912, limit:104857600
+```
+
+- `17179869183GB` = `(2^64-1)` в пересчёте из байт — то есть размер/лимит кучи ART стали `-1`.
+  До этого момента GC нормально писал `44–60% free, 59MB/107MB`, затем в одну секунду — `0% free`.
+- `target footprint 2762288` (2.7 МБ занято) при `growth limit 536870912` (512 МБ, `largeHeap=true`):
+  OOM происходит не из-за нехватки памяти, а из-за сломанного учёта кучи.
+- За несколько секунд до этого в логах — инициализация JATO:
+  ```
+  D/nativeloader: Load .../lib/arm64/libjato.so using class loader ns clns-9
+  E/shadowhook_tag: shadowhook version 2.0.1-rc.15: shadowhook init(default_mode: SHARED ...)
+  W/SweepInterpreterCacheOpt: SweepInterpreterCacheOpt >= U / init success
+  W/soft_ref_lru: SoftReferenceLru enable success 20, 24, 8
+  E/jato: large object remove init 1, 1, 0
+  W/art_sym: art runtime: ..., class_linker index: 150, java_vm_ext index: 158
+  E/art_sym: art ThreadListInstance index: 146
+  W/art_sym: art heap index: 128
+  W/offset_utils: large_object_threshold_index :84
+  W/jato: SetLargeObjectSpaceThresholdByByteSize 4096 success
+  ```
+  `libjato.so` — проприетарный «ускоритель» ByteDance (`com.bytedance.common.jato.*`,
+  225 native-методов), который через ShadowHook и поиск символов в `libart.so` патчит приватные
+  структуры ART: GC blocker (`GcBlocker`/`DvmGcBlocker`), порог Large Object Space, кэш
+  интерпретатора, TLAB, параметры GC (`HeapGcParamsOpt`), `LosSwapOpt`, `SoftReferenceLruOpt` и др.
+  На Evolution X / Android 15 его хардкод несовместим с ART.
+
+Попытки решения и почему итог такой:
+
+1. Xposed-хуки на `GcBlocker` (9) и `DvmGcBlocker` (3) → no-op: краш отложился с 30–90 с до ~6 мин,
+   `gcblocker: heap size is too high` продолжал появляться.
+2. Хуки на `JatoXL.init`, `JatoXL.initInternal`, `Jato.init`, `JatoXL.isInited`, `X.02ka.LIZIZ` → `false`:
+   не помогло — `libjato.so` загружается и инициализируется нативно раньше/параллельно установке хуков
+   (в логах видно продолжение `SweepInterpreterCacheOpt init success`, `SetLargeObjectSpaceThreshold…`).
+3. **KernelSU-модуль `tt_jato_fix`**: bind-mount пустого файла поверх `libjato.so` в `/data/app/...`.
+   - Источник bind-mount должен быть вне `/data/adb` (используется `/data/local/tmp/tt_jato_empty`):
+     KernelSU в изолированном mount-namespace приложений вырезает монтирования с источником из
+     `/data/adb/modules`.
+   - После перезагрузки `post-fs-data.sh` применяет монтирование до старта zygote; проверка:
+     `check2.sh` → `app ns=... libjato_mount=1 jato_maps=0`.
+4. С заблокированным `libjato.so` TikTok стал падать с
+   `java.lang.UnsatisfiedLinkError: No implementation found for int com.bytedance.common.jato.util.DeviceInfoUtils.nGetArtApexVersion()`
+   (стек: `X.03EL.LJIIJ → JitBlock.LIZIZ → DeviceInfoUtils.LIZ → DeviceInfoUtils.nGetArtApexVersion`).
+   Решение: `JatoNativeStubs.java`, сгенерированный `tools/gen_stubs.py` из `tools/list_native.py` —
+   225 хуков на все native-методы `com.bytedance.common.jato.*`, возвращающие `false`/`0`/`null`.
+   Плюс 8 хуков инициализации JATO в `Entry.java`.
+
+После этого (проверено на устройстве):
+- `JATO native stubs installed: 225`, `JATO initialisation blocked (8 hooks)`;
+- `jato_maps=0`, в логах нет `libjato`/`SweepInterpreterCacheOpt`/`SetLargeObjectSpaceThreshold`;
+- нет `UnsatisfiedLinkError`, нет новых tombstone;
+- процесс TikTok живёт 5+ минут, Java Heap ходит 2 → 228 → 120 МБ и собирается GC, PSS 0.4–1.1 ГБ
+  при проигрывании видео.
+
+## 6. Monet-перекраска (по мотивам TikTok You)
+
+В `fossSquad/tiktokyou` (декомпилированный мод TikTok 47.9.3) тема сделана в `Z.zh` (`ThemeHelper`):
+хуки на `Color.parseColor`, `Paint.setColor`, `TextView.setTextColor`, `GradientDrawable.setColor/setStroke`,
+`View.setBackgroundColor`, `Drawable.setTint(Int)`, `ImageView.setColorFilter`, `ColorStateList.valueOf`,
+`TypedArray/Resources/Context.getColor…` заменяют брендовые цвета TikTok (30 ARGB-констант + эвристика
+`R >= 160 && R - max(G,B) >= 48`) на акцент Material You (`android:color/system_accent1_500/600`,
+`system_accent2_500`, `system_accent3_500`). Собственные экраны настроек TikTok You рисует кодом
+(`GradientDrawable`, кастомные шрифты) — к Material 3 Expressive это относится только в них, не во всём TikTok.
+
+В этом модуле портирована только перекраска (11 хуков, без пересоздания `ColorStateList`):
+`Paint.setColor`, `View.setBackgroundColor`, `TextView.setTextColor`, `GradientDrawable.setColor/setStroke`,
+`Drawable.setTint`, `ImageView.setColorFilter`, `DrawableCompat.setTint` (аргументы) и
+`Color.parseColor`, `Resources.getColor`, `Context.getColor`, `TypedArray.getColor`,
+`ContextCompat.getColor`, `ResourcesCompat.getColor` (результат). Акцент кешируется из ресурсов
+`android:color/system_accent*` первого доступного `Context`.
+
+## 7. Что осталось за рамками
+
+- `libmetasec_ov.so` (`env_root`/`env_hook`) — только нативный обход (DenyList/Umount/Zygisk Assistant).
+- Pipo Probe запускается по серверным входам (KYC/платежи и т.п.); self-test модуля проверяет
+  возвраты хуков, а живые вызовы `is_emulator`/`is_developer_mode`/`is_bootloader`/`is_debugger`/
+  `is_multi_app`/`is_usb_linking` видны в логах при обычном запуске.
+- Обновления TikTok: имена `X.0pDc`, `X.0Eeo`, `X.06aH`, `X.03Xv`, `X.02ka`, `X.02kY` и набор
+  native-методов JATO нужно перепроверять.

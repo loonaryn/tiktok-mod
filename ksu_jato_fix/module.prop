@@ -1,0 +1,6 @@
+id=tt_jato_fix
+name=TikTok JATO crash fix
+version=v1.0
+versionCode=1
+author=tiktokmod
+description=Blocks libjato.so (ByteDance ART patcher) from loading in TikTok. Fixes OutOfMemoryError / GC freed 0B crashes on Evolution X / Android 15 custom ROMs.

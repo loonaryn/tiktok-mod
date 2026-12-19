@@ -1,0 +1,199 @@
+# TikTok 48.3.3 mod: Root Guard + Monet accent + JATO crash fix
+
+[![TikTok](https://img.shields.io/badge/TikTok-48.3.3%20(2024803030)-ff0050)](#)
+[![LSPosed](https://img.shields.io/badge/framework-LSPosed%20%2F%20Vector-00b894)](#)
+[![KernelSU](https://img.shields.io/badge/root-KernelSU-6c5ce7)](#)
+
+*English:* An LSPosed/Vector module and a small KernelSU module for the official TikTok 48.3.3
+(`com.zhiliaoapp.musically`, arm64-v8a) on a rooted Pixel 6a running Evolution X / Android 15.
+It (1) neutralises the Pipo Probe root/hook-detection signals, (2) **fixes the `libjato.so`
+OutOfMemoryError crash** caused by ByteDance JATO patching ART internals on this ROM,
+and (3) adds a Material You (Monet) accent recolouring layer and a small companion to the
+M3 Expressive-ish look. The official TikTok APK is **not modified or re-signed** — the Xposed
+module is injected at runtime.
+
+---
+
+## Что это
+
+Проект для официального **TikTok 48.3.3** (`com.zhiliaoapp.musically`, versionCode `2024803030`,
+arm64-v8a) на рутованном **Pixel 6a (Evolution X / Android 15, KernelSU + Zygisk Next +
+Zygisk Assistant + Play Integrity Fix + Tricky Store + Vector/LSPosed)**.
+
+Состав:
+
+1. **LSPosed/Vector-модуль `com.tiktokmod.rootguard`** (`module/`, готовый APK — `dist/TikTokRootGuard.apk`):
+   - **Root Guard** — подменяет результаты 20 проверок Pipo Probe и crash-SDK (`X.0pDc`, `X.06aH.LJJI`,
+     `X.03Xv.LJI`), чтобы TikTok не видел root / Xposed / Frida / разблокированный загрузчик / ADB /
+     режим разработчика / эмулятор / клоны приложений / LineageOS-подобный ROM / RW-раздел system.
+   - **JATO crash fix** — блокирует инициализацию JATO (`X.02ka.LIZIZ`, `JatoXL.init`, `Jato.init`),
+     глушит `GcBlocker`/`DvmGcBlocker` и подменяет **все 225 native-методов** `com.bytedance.common.jato.*`
+     безопасными заглушками (`false`/`0`/`null`), чтобы при заблокированном `libjato.so` не было
+     `UnsatisfiedLinkError`.
+   - **Monet accent** — «как в TikTok You»: брендовые красно-розовые цвета TikTok заменяются на системный
+     акцент Material You (`android:color/system_accent1_500`, …) через хуки на цветовые API Android
+     (11 хуков без лишних аллокаций).
+2. **KernelSU-модуль `tt_jato_fix`** (`ksu_jato_fix/`) — bind-mount пустого файла поверх
+   `libjato.so` в каталоге TikTok, чтобы библиотека вообще не загружалась. **Обязательная часть
+   фикса краша** (в паре с Xposed-модулем).
+
+Оригинальный APK TikTok не патчится и не переподписывается (переподпись меняет `sig_hash`,
+ломает Google-вход и палится серверу). Всё работает через runtime-хуки LSPosed/Vector.
+
+## Зачем: найденные проверки и причина краша
+
+Подробный разбор — в [`docs/ANALYSIS.md`](docs/ANALYSIS.md). Кратко:
+
+- Pipo Probe (`X.0Eeo.LIZ`) собирает около 40 полей (`is_root`, `root_packages`, `root_paths`,
+  `which_su`, `su_command`, `is_hook`, `hook_framework`, `system_rw`, `is_bootloader`, `is_debugger`,
+  `is_developer_mode`, `is_emulator`, `is_multi_app`, `is_qemu`, `is_third_party_roms`,
+  `is_cloud_phone`, `is_usb_linking`, …) через статические методы `X.0pDc`, `X.06aH.LJJI()`
+  и `X.03Xv.LJI()`.
+- **Краш `OutOfMemoryError`** воспроизводился даже с полностью отключённым Xposed-модулем:
+  ```
+  Fatal signal 6 (SIGABRT) in tid (mdl.log / subtitle-V2 / Looper-V0)
+  Abort message: 'No pending exception expected: java.lang.OutOfMemoryError ...'
+  Background concurrent mark compact GC freed 82MB ... 0% free, 17179869183GB/17179869183GB
+  Throwing OutOfMemoryError "Failed to allocate a 32 byte allocation with 0 free bytes and 0B until OOM,
+    target footprint 2762288, growth limit 536870912"
+  gcblocker: heap size is too high. cur:-44909456, max:536870912, limit:104857600
+  ```
+  Причина — `libjato.so` (ByteDance JATO), патчащий ART (`SweepInterpreterCacheOpt`,
+  `SetLargeObjectSpaceThresholdByByteSize`, `LosSwapOpt`, `GcBlocker`…). На Evolution X / Android 15
+  это ломает учёт кучи ART (`17179869183GB` = `-1`), GC освобождает 0 байт → OOM.
+  Лечится только совместно: KernelSU-модуль не даёт `libjato.so` загрузиться, Xposed-модуль
+  глушит JATO и заглушает его native-вызовы (`DeviceInfoUtils.nGetArtApexVersion` и др.).
+
+## Требования
+
+- Официальный TikTok **48.3.3** (`com.zhiliaoapp.musically`, arm64-v8a) — версии новее/старее
+  не тестировались: имена классов обфусцированы и привязаны к этой сборке.
+- **KernelSU** (или совместимый менеджер с поддержкой `/data/adb/modules`) + **Zygisk Next** +
+  **Vector/LSPosed** (классический Xposed API 82; проверено на Vector, форк LSPosed).
+- Root-доступ (для установки KernelSU-модуля).
+- Для сборки: JDK 17+, Android SDK (`platforms;android-35`, `build-tools;35.0.0`), Python 3.
+
+## Установка
+
+1. Установите официальный TikTok 48.3.3 (APK из APKPure/APKMirror), запустите один раз, закройте.
+2. Установите APK модуля:
+   ```bash
+   adb install -r dist/TikTokRootGuard.apk
+   ```
+   Включите модуль в менеджере LSPosed/Vector и добавьте в scope `com.zhiliaoapp.musically`
+   (в Vector: `su -c '/data/adb/lspd/cli modules enable com.tiktokmod.rootguard'` и
+   `su -c '/data/adb/lspd/cli scope add com.tiktokmod.rootguard com.zhiliaoapp.musically/0'`).
+3. Установите KernelSU-модуль `tt_jato_fix`: скопируйте `ksu_jato_fix/` в
+   `/data/adb/modules/tt_jato_fix/` (через `adb push` + `su`) и **перезагрузите телефон**.
+   Или соберите zip для KernelSU-менеджера: `module.prop`, `post-fs-data.sh`, `service.sh`
+   в корне архива.
+   ```bash
+   adb push ksu_jato_fix /data/local/tmp/tt_jato_fix
+   adb shell su -c 'mkdir -p /data/adb/modules/tt_jato_fix && cp /data/local/tmp/tt_jato_fix/* /data/adb/modules/tt_jato_fix/ && chmod 755 /data/adb/modules/tt_jato_fix/*.sh && chmod 644 /data/adb/modules/tt_jato_fix/module.prop'
+   adb reboot
+   ```
+4. Проверка, что `libjato.so` заблокирован в процессе TikTok:
+   ```bash
+   adb shell su -c 'grep libjato /proc/mounts | head -1'
+   adb shell "su -c 'grep -c libjato /proc/\$(pidof com.zhiliaoapp.musically)/maps'"   # ожидается 0
+   ```
+   В логах Vector (`su -c 'grep TikTokRootGuard /data/adb/lspd/log/modules_*.log | tail'`) должно быть:
+   `JATO native stubs installed: 225`, `JATO initialisation blocked (8 hooks)`,
+   `installed 20 hooks`, `installed 11 Monet accent hooks`.
+
+> Важно: пустышка для bind-mount лежит в `/data/local/tmp/tt_jato_empty`, а не в каталоге модуля.
+> KernelSU вырезает из mount-namespace приложений монтирования с источником в `/data/adb`
+> (`/data/adb/modules/...`), и вариант «пустышка внутри модуля» не работает.
+
+## Сборка Xposed-модуля
+
+```powershell
+$env:JAVA_HOME = 'C:\path\to\jdk-21'
+$env:ANDROID_HOME = 'C:\path\to\android-sdk'   # platforms/android-35 + build-tools/35.0.0
+powershell -ExecutionPolicy Bypass -File module\build.ps1
+# результат: module\TikTokRootGuard.apk
+```
+Скрипт делает: `aapt2 compile/link` → `javac` → `d8` → добавление `classes.dex` в APK →
+`zipalign` → `apksigner` (ключ `module\keystore.jks` создаётся при первом запуске, в git не входит).
+Для сборки используется `module/libs/api-82.jar` (классический Xposed API 82, Apache-2.0).
+
+Перегенерировать заглушки JATO (если обновится TikTok и набор native-методов изменится):
+```bash
+python tools/list_native.py <распакованный_apk_с_dex> 'Lcom/bytedance/common/jato/' > jato_native_methods.txt
+python tools/gen_stubs.py jato_native_methods.txt module/src/com/tiktokmod/rootguard/JatoNativeStubs.java
+```
+`tools/scan_dex.py` — самодостаточный парсер DEX (строки, классы, методы, `const-string`), который
+используют скрипты; им же можно искать проверки рута в любом APK:
+```bash
+python tools/scan_dex.py apk '(?i)magisk|kernelsu|libjato|which su'
+```
+
+## Управление и отладка
+
+```bash
+# статус / вкл / выкл Xposed-модуля (Vector CLI)
+adb shell su -c '/data/adb/lspd/cli modules ls | grep rootguard'
+adb shell su -c '/data/adb/lspd/cli modules disable com.tiktokmod.rootguard'
+adb shell su -c '/data/adb/lspd/cli modules enable com.tiktokmod.rootguard'
+
+# логи модуля
+adb shell su -c 'grep TikTokRootGuard /data/adb/lspd/log/modules_*.log | tail -30'
+adb logcat -s TikTokRootGuard
+
+# перезапуск TikTok
+adb shell 'am force-stop com.zhiliaoapp.musically; monkey -p com.zhiliaoapp.musically -c android.intent.category.LAUNCHER 1'
+
+# после обновления TikTok (сменился /data/app/... каталог) без перезагрузки:
+adb shell su -c 'sh /data/adb/modules/tt_jato_fix/post-fs-data.sh; am force-stop com.zhiliaoapp.musically'
+```
+
+Отключить фикс краша: убрать `/data/adb/modules/tt_jato_fix` и перезагрузиться. Но тогда TikTok
+снова начнёт падать с OOM на этом ROM, а с одним Xposed-модулем без KernelSU-части — с
+`UnsatisfiedLinkError`.
+
+## Структура репозитория
+
+```
+module/                       LSPosed/Vector-модуль (Java, без Gradle)
+  src/com/tiktokmod/rootguard/
+    Entry.java                root guard + блокировка JATO + GcBlocker no-op
+    JatoNativeStubs.java      автогенерированные заглушки 225 native-методов JATO
+    ThemeHooks.java           Monet-перекраска (11 хуков)
+  res/, assets/xposed_init, AndroidManifest.xml, libs/api-82.jar, add_dex.py, build.ps1
+ksu_jato_fix/                 KernelSU-модуль tt_jato_fix (bind-mount пустышки поверх libjato.so)
+tools/                        list_native.py, gen_stubs.py, scan_dex.py
+dist/TikTokRootGuard.apk      собранный модуль (подпись тестовым ключом разработчика)
+docs/ANALYSIS.md              разбор проверок TikTok 48.3.3 и причины OOM-краша
+```
+
+## Ограничения и предупреждения
+
+- **Только TikTok 48.3.3** (arm64-v8a). Obfuscated-имена (`X.0pDc`, `X.0Eeo`, `X.06aH`, `X.03Xv`,
+  `X.02ka`, `X.02kY`) привязаны к этой сборке; после обновления TikTok их нужно перепроверять.
+- **Против native-проверок `libmetasec_ov.so`** (`env_root`, `env_hook`) Java-хуки не помогают —
+  для них нужны Zygisk Assistant / DenyList / Umount (у автора стоят).
+- **Monet-слой** перекрашивает только брендовые цвета, передаваемые через Android color API.
+  Формы, типографика и анимации Material 3 Expressive и элементы, рисуемые Compose/картинками,
+  не меняются. Акцент берётся из текущей темы «Обои и стиль» (у автора была монохромная тема →
+  `#ff777777`).
+- **Модифицированный клиент = риск для аккаунта.** TikTok может заметить подмену ответов probe;
+  используйте тестовый аккаунт. Авторы не несут ответственности за блокировки.
+- Модуль не обходит Google Play Integrity / hardware attestation и не предназначен для обхода
+  платной подписки, DRM или доступа к чужим данным.
+- JATO-заглушки сгенерированы по DEX TikTok 48.3.3; при обновлении TikTok набор native-методов может
+  измениться (перегенерируйте, см. выше). Без KernelSU-части заглушки безвредны, но бесполезны —
+  краш OOM вернётся.
+
+## Благодарности / источники
+
+- [akitaonrails/tiktok_analysis](https://github.com/akitaonrails/tiktok_analysis) — статический анализ TikTok v46–47,
+  описание Pipo Probe, metasec и анти-тампера.
+- [icysymmetra/tiktok-patches-for-morphe](https://github.com/icysymmetra/tiktok-patches-for-morphe) — Morphe-патчи Metra
+  TikTok Patches (сигнатуры пяти root-методов и схемы ответов для 48.1.3).
+- [fossSquad/tiktokyou](https://github.com/fossSquad/tiktokyou) — идея Monet-перекраски через хуки цветовых API.
+- Xposed API 82 — `module/libs/api-82.jar`.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE). Проект не содержит кода или бинарников TikTok; APK TikTok в репозиторий
+не входит и не распространяется.
