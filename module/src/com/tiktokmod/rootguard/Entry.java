@@ -89,7 +89,7 @@ public class Entry implements IXposedHookLoadPackage {
     }
 
     /** Material You / M3 Expressive accent recolouring layer (TikTok You style). */
-    private static final boolean ENABLE_MONET_THEME = true;
+    private static final boolean ENABLE_MONET_THEME = false;
 
     /**
      * Stops ByteDance JATO from initialising at all (libjato.so patches ART internals:

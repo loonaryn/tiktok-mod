@@ -32,7 +32,9 @@ Zygisk Assistant + Play Integrity Fix + Tricky Store + Vector/LSPosed)**.
      `UnsatisfiedLinkError`.
    - **Monet accent** — «как в TikTok You»: брендовые красно-розовые цвета TikTok заменяются на системный
      акцент Material You (`android:color/system_accent1_500`, …) через хуки на цветовые API Android
-     (11 хуков без лишних аллокаций).
+     (11 хуков без лишних аллокаций). **По умолчанию выключен** (`ENABLE_MONET_THEME = false` в
+     `Entry.java`), чтобы не перекрашивать собственные акценты MargyT/тему; включить — поставить `true`
+     и пересобрать модуль.
 2. **KernelSU-модуль `tt_jato_fix`** (`ksu_jato_fix/`) — bind-mount пустого файла поверх
    `libjato.so` в каталоге TikTok, чтобы библиотека вообще не загружалась. **Обязательная часть
    фикса краша** (в паре с Xposed-модулем). `service.sh` после установки раз в 45 секунд
@@ -196,8 +198,9 @@ MargyT (versionCode `2024709030`, тот же пакет `com.zhiliaoapp.musical
    `Lsp.hook(Member,Object,Method)` → `null`, `Lsp.hook(Member,Callback)` → `false`,
    `unhook`/`deoptimize` → `false`. В логе: `MargyT LSPlant disabled (6 hooks)` и
    `MargyT Lsp.init (LSPlant blocked) -> -9`.
-   Побочный эффект: встроенные цветовые ART-хуки MargyT (`ArtHooks`) не ставятся; при этом наши
-   11 Monet-хуков продолжают работать.
+   Побочный эффект: встроенные цветовые ART-хуки MargyT (`ArtHooks`) не ставятся. Наш Monet-слой
+   в текущей сборке выключен (`ENABLE_MONET_THEME = false`), так что цвета MargyT/его акцент не
+   перекрашиваются — интерфейс выглядит как задумано в MargyT.
 
 Проверка на устройстве: после фикса MargyT проходит сплэш и открывает экран входа
 (`SignUpOrLoginActivity` → `SparkActivity`, «Verify identity»), pid живёт, crash-буфер пуст.
