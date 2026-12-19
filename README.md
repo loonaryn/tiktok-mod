@@ -35,7 +35,9 @@ Zygisk Assistant + Play Integrity Fix + Tricky Store + Vector/LSPosed)**.
      (11 хуков без лишних аллокаций).
 2. **KernelSU-модуль `tt_jato_fix`** (`ksu_jato_fix/`) — bind-mount пустого файла поверх
    `libjato.so` в каталоге TikTok, чтобы библиотека вообще не загружалась. **Обязательная часть
-   фикса краша** (в паре с Xposed-модулем).
+   фикса краша** (в паре с Xposed-модулем). `service.sh` после установки раз в 45 секунд
+   докидывает bind-mount на актуальный `/data/app/*/com.zhiliaoapp.musically*/lib/*/libjato.so`,
+   поэтому фикс переживает переустановку/обновление приложения без ребута.
 
 Оригинальный APK TikTok не патчится и не переподписывается (переподпись меняет `sig_hash`,
 ломает Google-вход и палится серверу). Всё работает через runtime-хуки LSPosed/Vector.
@@ -166,10 +168,36 @@ dist/TikTokRootGuard.apk      собранный модуль (подпись т
 docs/ANALYSIS.md              разбор проверок TikTok 48.3.3 и причины OOM-краша
 ```
 
+## Другие моды (MargyT, TikTokYou)
+
+Проверено на **MargyT** (сборка на базе TikTok **47.9.3**, versionCode `2024709030`, тот же пакет
+`com.zhiliaoapp.musically`, переподпись `520f898a`):
+
+- Xposed-модуль инжектится в него по тому же scope: `JATO native stubs installed: 225`,
+  `JATO initialisation blocked`, `JatoXL.init (blocked) -> false`, `JATO GcBlocker hooked`,
+  `installed 11 Monet accent hooks` (сам MargyT темизирует ресурсы через `palette.py`, так что
+  Monet-слой можно выключить: `ENABLE_MONET_THEME = false` в `Entry.java`).
+- Root Guard-хуки в MargyT частично не находят методы (`X.0pDc.LJFF` и т.п. в 47.9.3 имеют другие
+  R8-имена) — это логируется как `hook failed …`/`self-test failed …` и не мешает работе; мод и так
+  без root, а anti-tamper в нём уже снят.
+- KernelSU-модуль `tt_jato_fix` работает без изменений (пакет тот же). **Важно:** после установки
+  MargyT путь `/data/app/~~…/com.zhiliaoapp.musically-…` меняется, и старый bind-mount указывает на
+  удалённый каталог. Новый `service.sh` сам перевешивает mount в течение 45 секунд; вручную:
+  `su -c 'sh /data/adb/modules/tt_jato_fix/post-fs-data.sh'`, затем перезапустить приложение.
+- Результат: `app libjato_mount=1 jato_maps=0`, JATO-инициализации в логах нет, процесс живёт
+  6.5+ минут без `UnsatisfiedLinkError`/OOM/новых tombstone.
+
+Для **TikTokYou** (база 47.9.3): KernelSU-часть и 225 JATO-заглушек по именам классов должны
+подойти (классы `com.bytedance.common.jato.*` не обфусцированы), но `Jato.init(...)`/`X.02kY.LJII`
+в 47.9.3 могут иметь другие сигнатуры — при необходимости перегенерировать заглушки
+(`tools/list_native.py` + `tools/gen_stubs.py`) и собирать модуль с `ENABLE_MONET_THEME = false`,
+чтобы не конфликтовать с собственным акцентом TikTokYou (`Z.zh`).
+
 ## Ограничения и предупреждения
 
-- **Только TikTok 48.3.3** (arm64-v8a). Obfuscated-имена (`X.0pDc`, `X.0Eeo`, `X.06aH`, `X.03Xv`,
-  `X.02ka`, `X.02kY`) привязаны к этой сборке; после обновления TikTok их нужно перепроверять.
+- **Целевая версия — TikTok 48.3.3** (arm64-v8a); протестировано также на MargyT 47.9.3 (см. выше).
+  Obfuscated-имена (`X.0pDc`, `X.0Eeo`, `X.06aH`, `X.03Xv`, `X.02ka`, `X.02kY`) привязаны к версии;
+  после обновления TikTok их нужно перепроверять, часть root-хуков на 47.9.3 уже не совпадает.
 - **Против native-проверок `libmetasec_ov.so`** (`env_root`, `env_hook`) Java-хуки не помогают —
   для них нужны Zygisk Assistant / DenyList / Umount (у автора стоят).
 - **Monet-слой** перекрашивает только брендовые цвета, передаваемые через Android color API.
